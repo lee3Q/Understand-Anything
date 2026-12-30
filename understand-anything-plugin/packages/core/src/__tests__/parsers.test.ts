@@ -260,6 +260,16 @@ describe("DockerfileParser", () => {
     expect(result.services![1]).toMatchObject({ name: "runner", image: "node:22-slim" });
   });
 
+  it("names unaliased stages after the image repository even when the registry has a port", () => {
+    const base = "registry.example.com:5000/team/base:22";
+    const app = `registry.example.com:5000/team/app@sha256:${"a".repeat(64)}`;
+    const result = parser.analyzeFile("Dockerfile", `FROM ${base}\nFROM ${app}`);
+    expect(result.services).toMatchObject([
+      { name: "base", image: base },
+      { name: "app", image: app },
+    ]);
+  });
+
   it("extracts EXPOSE ports", () => {
     const content = "FROM node:22\nEXPOSE 3000 8080\nCMD [\"node\", \"server.js\"]";
     const result = parser.analyzeFile("Dockerfile", content);
