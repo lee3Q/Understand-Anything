@@ -92,6 +92,26 @@ describe('changedFiles — non-ASCII paths', () => {
   });
 });
 
+describe('changedFiles — before the first commit', () => {
+  it('reports the working tree relative to the subproject and keeps staged mode separate', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ua-mcp-changed-'));
+    repos.push(root);
+    git(root, ['init', '-q']);
+    const service = join(root, 'apps/service');
+    write(root, 'outside.py');
+    write(service, 'staged.py');
+    write(service, 'removed.py');
+    git(root, ['add', '-A']);
+    rmSync(join(service, 'removed.py'));
+    write(service, 'new.py');
+    write(service, '.ua/knowledge-graph.json', '{}');
+
+    expect(changedFiles(service, {}).sort()).toEqual(['new.py', 'staged.py']);
+    expect(changedFiles(service, { staged: true }).sort()).toEqual(['removed.py', 'staged.py']);
+    expect(() => changedFiles(service, { base: 'main' })).toThrow();
+  });
+});
+
 describe('changedFiles — staged and base modes', () => {
   it('reports both sides of a rename for complete impact mapping', () => {
     const { root, service } = makeRepo();

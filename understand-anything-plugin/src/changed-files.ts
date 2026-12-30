@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 // Scope every query to the project directory and exclude generated analysis
 // artifacts (mirrors core's PROJECT_PATHSPEC in staleness.ts).
@@ -21,6 +21,24 @@ function gitPaths(root: string, args: string[]): string[] {
   return out.split("\0").filter(Boolean);
 }
 
+function workingTreePaths(root: string, diff: string[]): string[] {
+  try {
+    return gitPaths(root, [...diff, "HEAD"]);
+  } catch (error) {
+    const head = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: root, stdio: "ignore" });
+    if (head.status !== 1) throw error;
+
+    // Before the first commit, compare the working tree to an empty tree.
+    // Ask Git for its ID so this works with either repository object format.
+    const emptyTree = execFileSync("git", ["hash-object", "-t", "tree", "--stdin"], {
+      cwd: root,
+      input: "",
+      encoding: "utf8",
+    }).trim();
+    return gitPaths(root, [...diff, emptyTree]);
+  }
+}
+
 /**
  * Changed files relative to the project root, which may be a subdirectory of
  * a larger git worktree. `--relative` makes `git diff` report paths relative
@@ -39,14 +57,11 @@ export function changedFiles(root: string, { staged, base }: { staged?: boolean;
   }
 
   const diff = ["diff", "--name-only", "--no-renames", "-z", "--relative"];
-  const files = gitPaths(
-    root,
-    base
-      ? [...diff, "--end-of-options", `${base}...HEAD`]
-      : staged
-        ? [...diff, "--cached"]
-        : [...diff, "HEAD"],
-  );
+  const files = base
+    ? gitPaths(root, [...diff, "--end-of-options", `${base}...HEAD`])
+    : staged
+      ? gitPaths(root, [...diff, "--cached"])
+      : workingTreePaths(root, diff);
   if (!base && !staged) {
     files.push(...gitPaths(root, ["ls-files", "--others", "--exclude-standard", "-z"]));
   }
