@@ -142,6 +142,48 @@ class TestTitleCaseWiki(unittest.TestCase):
             "Concepts",
         )
 
+    def test_root_infra_does_not_make_a_nested_article_ambiguous(self) -> None:
+        wiki = self.tmp / "wiki"
+        (wiki / "Index.md").write_text("## Overview\n[[Index]]", encoding="utf-8")
+        (wiki / "Home.md").write_text("[[Index]]", encoding="utf-8")
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(
+            {(e["source"], e["target"]) for e in manifest["edges"]},
+            {
+                ("article:Home", "article:concepts/Index"),
+                ("article:concepts/Index", "topic:overview"),
+            },
+        )
+
+    def test_ambiguous_basenames_do_not_create_links_or_categories(self) -> None:
+        wiki = self.tmp / "wiki"
+        for folder in ("concepts", "projects"):
+            (wiki / folder / "Intro.md").write_text("# Intro", encoding="utf-8")
+        (wiki / "Index.md").write_text(
+            "## General\n[[Intro]]\n## Projects\n[[wiki/projects/Intro]]\n",
+            encoding="utf-8",
+        )
+        (wiki / "Start.md").write_text(
+            "[[Intro]] [[wiki/INTRO]] [[concepts/Intro]] [[Personal Wiki Second Brain]]",
+            encoding="utf-8",
+        )
+
+        manifest = pkb.parse_wiki(self.tmp)
+        self.assertEqual(manifest["stats"]["unresolved"], 2)
+        self.assertEqual(
+            {(e["source"], e["target"]) for e in manifest["edges"]},
+            {
+                ("article:Start", "article:concepts/Intro"),
+                ("article:Start", "article:projects/Personal Wiki Second Brain"),
+                ("article:projects/Intro", "topic:projects"),
+            },
+        )
+        by_id = {n["id"]: n for n in manifest["nodes"]}
+        self.assertNotIn("category", by_id["article:concepts/Intro"]["knowledgeMeta"])
+        self.assertEqual(by_id["article:projects/Intro"]["knowledgeMeta"]["category"], "Projects")
+        self.assertEqual(by_id["article:projects/Intro"]["knowledgeMeta"]["backlinks"], [])
+
     def test_links_outside_article_root_stay_unresolved(self) -> None:
         """maps/*, SCHEMA etc. must not be forced into article layers."""
         wiki = self.tmp / "wiki"

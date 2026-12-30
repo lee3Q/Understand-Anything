@@ -263,6 +263,9 @@ def build_name_to_stem_map(wiki_root: Path) -> dict[str, str]:
     basename_counts: dict[str, int] = {}
     for md_file in wiki_root.rglob("*.md"):
         rel = md_file.relative_to(wiki_root)
+        # Only articles compete for a bare name, not the root index or log.
+        if rel.parent == Path(".") and rel.name.lower() in INFRA_FILES:
+            continue
         stem = rel.with_suffix("").as_posix()  # e.g., "decisions/decision-foo"
         basename = md_file.stem            # e.g., "decision-foo"
         # Full relative path always maps uniquely
@@ -309,6 +312,10 @@ def resolve_wikilink(
             if node_ids is not None and candidate not in node_ids:
                 return None
             return candidate
+    # The map already includes every unambiguous bare name. A suffix
+    # search would undo that check for [[Intro]] and [[wiki/Intro]].
+    if "/" not in keys[-1]:
+        return None
     # Try without directory prefix
     for k in keys:
         for stored_key, stored_stem in name_map.items():
@@ -352,15 +359,6 @@ def parse_wiki(root: Path) -> dict:
     # Register/resolve such targets both as written and prefix-stripped.
     root_prefix = wiki_root.name.lower() if wiki_root != root else None
 
-    # Build category lookup: wikilink target → category name
-    category_lookup: dict[str, str] = {}
-    for cat in categories:
-        for article_target in cat["articles"]:
-            t = article_target.lower()
-            category_lookup[t] = cat["name"]
-            if root_prefix and t.startswith(root_prefix + "/"):
-                category_lookup[t[len(root_prefix) + 1:]] = cat["name"]
-
     # --- Pre-compute article IDs (for edge resolution validation) ---
     # Only skip infra files at the wiki root level, not in subdirectories
     # (e.g., wiki/index.md is infra, but wiki/concepts/index.md is content)
@@ -372,6 +370,16 @@ def parse_wiki(root: Path) -> dict:
         if rel.parent == Path(".") and rel.name.lower() in INFRA_FILES:
             continue
         article_ids.add(f"article:{stem}")
+
+    # Use the same resolved targets for category metadata and topic edges.
+    category_lookup: dict[str, str] = {}
+    category_targets: dict[str, str] = {}
+    for cat in categories:
+        for target in cat["articles"]:
+            article_id = resolve_wikilink(target, name_map, article_ids, root_prefix)
+            if article_id:
+                category_targets[target] = article_id
+                category_lookup[article_id] = cat["name"]
 
     # --- Build article nodes ---
     nodes = []
@@ -399,10 +407,8 @@ def parse_wiki(root: Path) -> dict:
         word_count = len(text.split())
 
         # Derive category from index.md lookup
-        category = category_lookup.get(basename.lower(), "")
-        if not category:
-            # Try stem match
-            category = category_lookup.get(stem.lower(), "")
+        node_id = f"article:{stem}"
+        category = category_lookup.get(node_id, "")
 
         # Derive tags (deduplicated)
         tag_set: set[str] = set()
@@ -424,7 +430,6 @@ def parse_wiki(root: Path) -> dict:
         else:
             complexity = "simple"
 
-        node_id = f"article:{stem}"
         nodes.append({
             "id": node_id,
             "type": "article",
@@ -472,7 +477,7 @@ def parse_wiki(root: Path) -> dict:
 
         # categorized_under edges (only resolve to known article nodes)
         for article_target in cat["articles"]:
-            article_id = resolve_wikilink(article_target, name_map, article_ids, root_prefix)
+            article_id = category_targets.get(article_target)
             if article_id:
                 edges.append({
                     "source": article_id,
